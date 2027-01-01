@@ -31,3 +31,7 @@ Next.js 16 (App Router), React 19, Tailwind CSS 4, zustand, Vitest.
 ## What you can try
 
 Browse and filter campaigns, read a budget ledger and milestones, give through the simulated checkout, comment, start your own campaign, and view your profile and alerts.
+
+## Licence
+
+[MIT](LICENSE)
