@@ -1,10 +1,10 @@
 'use client'
 
 import Link from 'next/link'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { useStore } from '@/lib/store'
-import { categoryLabel, formatCompact, formatDay, formatMoney, goalOf, percentFunded } from '@/lib/logic'
+import { categoryLabel, formatCompact, formatDate, formatDay, formatMoney, goalOf, isOpen, percentFunded } from '@/lib/logic'
 import type { Campaign } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -63,6 +63,22 @@ export function useCampaignStats(campaignId: string) {
   }, [donations, campaignId])
 }
 
+/** Sample dates are only settled once the page is in the browser; their space is held until then. */
+export function DateText({ iso, short = false }: { iso: string; short?: boolean }) {
+  const hydrated = useStore((s) => s.hydrated)
+  return (
+    <time dateTime={iso} className={hydrated ? undefined : 'invisible'}>
+      {short ? formatDay(iso) : formatDate(iso)}
+    </time>
+  )
+}
+
+export function useIsClosed() {
+  const hydrated = useStore((s) => s.hydrated)
+  const [now] = useState(() => Date.now())
+  return (c: Pick<Campaign, 'deadline'>) => hydrated && !isOpen(c, now)
+}
+
 /** One thin bar. Raised, goal and share are always stated in text next to it. */
 export function Meter({ percent, className }: { percent: number; className?: string }) {
   return (
@@ -83,6 +99,7 @@ export function CampaignRow({ campaign, featured = false }: { campaign: Campaign
   const { raised, count } = useCampaignStats(campaign.id)
   const goal = goalOf(campaign)
   const pct = percentFunded(raised, goal)
+  const closed = useIsClosed()(campaign)
   return (
     <article className={cn('group relative grid gap-4 py-6 sm:grid-cols-[minmax(0,15rem)_1fr] sm:gap-6', featured && 'sm:grid-cols-[minmax(0,22rem)_1fr]')}>
       <div className="aspect-[5/3] overflow-hidden rounded-[var(--radius)]">
@@ -106,7 +123,7 @@ export function CampaignRow({ campaign, featured = false }: { campaign: Campaign
               <span className="text-ink-3">of {formatCompact(goal, campaign.currency)} · {pct}%</span>
             </span>
             <span className="text-ink-3">
-              {count} {count === 1 ? 'gift' : 'gifts'} · closes {formatDay(campaign.deadline)}
+              {count} {count === 1 ? 'gift' : 'gifts'} · {closed ? 'closed' : 'closes'} <DateText iso={campaign.deadline} short />
             </span>
           </div>
         </div>
@@ -119,10 +136,12 @@ export function Skeleton({ className }: { className?: string }) {
   return <div className={cn('animate-pulse rounded bg-paper-2', className)} />
 }
 
-export function Empty({ title, body, href, cta }: { title: string; body: string; href?: string; cta?: string }) {
+/** `page` marks the state that stands for the whole page, so it carries the page heading. */
+export function Empty({ title, body, href, cta, page = false }: { title: string; body: string; href?: string; cta?: string; page?: boolean }) {
+  const Heading = page ? 'h1' : 'h3'
   return (
     <div className="rule py-12 text-center">
-      <h3 className="text-xl">{title}</h3>
+      <Heading className="text-xl">{title}</Heading>
       <p className="mx-auto mt-2 max-w-sm text-ink-2">{body}</p>
       {href && cta && (
         <Link href={href} className="btn btn-primary mt-5">

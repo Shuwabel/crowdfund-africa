@@ -2,19 +2,30 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { ArrowLeft, Loader2, Lock } from 'lucide-react'
 import { useStore } from '@/lib/store'
-import { allocate, formatMoney, suggestedAmounts, validateDonation, type DonationInput } from '@/lib/logic'
-import { Empty, Field, useCampaignStats, useMe } from '@/components/ui'
+import { METHOD_LABELS, WHOLE_AMOUNT, allocate, formatDate, formatMoney, hasFraction, parseAmount, suggestedAmounts, validateDonation, type DonationInput } from '@/lib/logic'
+import { Empty, Field, useCampaignStats, useIsClosed, useMe } from '@/components/ui'
 import type { PaymentMethod } from '@/lib/types'
-import { cn } from '@/lib/utils'
+import { cn, focusFirstInvalid } from '@/lib/utils'
 
-const METHODS: { id: PaymentMethod; label: string; help: string }[] = [
-  { id: 'card', label: 'Card', help: 'Visa or Mastercard' },
-  { id: 'mobile_money', label: 'Mobile money', help: 'M-Pesa, MTN MoMo and similar' },
-  { id: 'bank_transfer', label: 'Bank transfer', help: 'Pay from your banking app' },
+const METHODS: { id: PaymentMethod; help: string }[] = [
+  { id: 'card', help: 'Visa or Mastercard' },
+  { id: 'mobile_money', help: 'M-Pesa, MTN MoMo and similar' },
+  { id: 'bank_transfer', help: 'Pay from your banking app' },
 ]
+
+type GiftForm = Omit<DonationInput, 'amount'> & { amountText: string }
+
+const emptyForm: GiftForm = { amountText: '', name: '', anonymous: false, message: '', method: 'card' }
+
+/** What was typed, kept while the visitor moves between pages. */
+const kept = new Map<string, GiftForm>()
+
+/** The payment step has its own history entry, so Back returns to the details. */
+const onPayEntry = () => typeof window !== 'undefined' && window.history.state?.giveStep === 'pay'
 
 export function DonateView({ id }: { id: string }) {
   const router = useRouter()
@@ -24,40 +35,93 @@ export function DonateView({ id }: { id: string }) {
   const me = useMe()
   const { raised } = useCampaignStats(id)
 
-  const [step, setStep] = useState<'details' | 'pay'>('details')
+  const [wantsPay, setWantsPay] = useState(() => kept.has(id) && onPayEntry())
   const [paying, setPaying] = useState(false)
-  const [form, setForm] = useState<DonationInput>({ amount: 0, name: '', anonymous: false, message: '', method: 'card' })
+  const [fields, setFields] = useState<GiftForm>(() => kept.get(id) ?? emptyForm)
   const [errors, setErrors] = useState<Partial<Record<keyof DonationInput, string>>>({})
   const [failure, setFailure] = useState('')
+  const isClosed = useIsClosed()
+  const panel = useRef<HTMLDivElement>(null)
+  const proceed = useRef<HTMLButtonElement>(null)
+
+  const cur = campaign?.currency ?? 'NGN'
+  const form: DonationInput = { ...fields, amount: parseAmount(fields.amountText) }
+  const name = form.name || me?.name || ''
+  const effective = { ...form, name }
+  const step = wantsPay && hydrated && Object.keys(validateDonation(effective, cur)).length === 0 ? 'pay' : 'details'
+  const shown = useRef(step)
+
+  useEffect(() => {
+    // a reload drops what was typed, so the entry no longer stands for a payment step
+    if (!kept.has(id) && onPayEntry()) window.history.replaceState({ ...window.history.state, giveStep: null }, '')
+    const sync = () => {
+      setWantsPay(onPayEntry())
+      setPaying(false)
+      setFailure('')
+    }
+    window.addEventListener('popstate', sync)
+    return () => window.removeEventListener('popstate', sync)
+  }, [id])
+
+  useEffect(() => {
+    if (shown.current === step) return
+    shown.current = step
+    const target = step === 'pay' ? panel.current : proceed.current
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'center' })
+  }, [step])
 
   if (!campaign) {
     return hydrated ? (
-      <Empty title="Campaign not found" body="Pick a campaign to give to." href="/explore" cta="Browse campaigns" />
+      <Empty page title="Campaign not found" body="Pick a campaign to give to." href="/explore" cta="Browse campaigns" />
     ) : (
       <p className="py-16 text-center text-ink-3">Loading…</p>
     )
   }
 
-  const cur = campaign.currency
-  const name = form.name || me?.name || ''
-  const effective = { ...form, name }
+  if (isClosed(campaign)) {
+    return <Empty page title="This campaign has closed" body={`It took gifts until ${formatDate(campaign.deadline)}.`} href={`/campaign/${campaign.id}`} cta="See the ledger" />
+  }
+
   const lines = allocate(campaign.budget, raised)
   const reaching = lines.find((l) => l.funded < l.amount)
+  const amountError = errors.amount ?? (hasFraction(fields.amountText) ? WHOLE_AMOUNT : undefined)
 
-  function toPay(e: React.FormEvent) {
+  function edit(patch: Partial<GiftForm>) {
+    const next = { ...fields, ...patch }
+    kept.set(id, next)
+    setFields(next)
+    setWantsPay(false)
+    setErrors((old) => {
+      const left = { ...old }
+      if ('amountText' in patch) delete left.amount
+      if ('name' in patch || 'anonymous' in patch) delete left.name
+      if ('message' in patch) delete left.message
+      return left
+    })
+  }
+
+  function toPay(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const errs = validateDonation(effective, cur)
-    setErrors(errs)
-    if (Object.keys(errs).length === 0) setStep('pay')
+    flushSync(() => setErrors(errs))
+    if (Object.keys(errs).length) return focusFirstInvalid(e.target as HTMLFormElement)
+    kept.set(id, fields)
+    window.history.pushState({ giveStep: 'pay' }, '')
+    setWantsPay(true)
   }
 
   async function pay() {
     setPaying(true)
     setFailure('')
     await new Promise((r) => setTimeout(r, 1400))
+    // going Back or leaving the page while it processes cancels the gift
+    if (!onPayEntry()) return
     const r = donate(campaign!.id, effective)
-    if (r.ok) router.push(`/payment/success?ref=${encodeURIComponent(r.donation.reference)}`)
-    else {
+    if (r.ok) {
+      kept.delete(id)
+      router.replace(`/payment/success?ref=${encodeURIComponent(r.donation.reference)}`)
+    } else {
       setPaying(false)
       setFailure(r.error)
     }
@@ -81,7 +145,7 @@ export function DonateView({ id }: { id: string }) {
                   key={a}
                   type="button"
                   aria-pressed={form.amount === a}
-                  onClick={() => setForm({ ...form, amount: a })}
+                  onClick={() => edit({ amountText: String(a) })}
                   className={cn('btn btn-quiet', form.amount === a && '!bg-brand !text-on-brand')}
                 >
                   {formatMoney(a, cur)}
@@ -90,20 +154,20 @@ export function DonateView({ id }: { id: string }) {
             </div>
             <div className="mt-3">
               <label htmlFor="amount" className="sr-only">Other amount</label>
-              <input id="amount" className="field" inputMode="numeric" placeholder="Or enter another amount" value={form.amount || ''} onChange={(e) => setForm({ ...form, amount: Number(e.target.value.replace(/[^\d]/g, '')) })} aria-invalid={!!errors.amount} />
-              {errors.amount && <p className="error" role="alert">{errors.amount}</p>}
+              <input id="amount" className="field" inputMode="numeric" placeholder="Or enter another amount" value={fields.amountText} onChange={(e) => edit({ amountText: e.target.value })} aria-invalid={!!amountError} />
+              {amountError && <p className="error" role="alert">{amountError}</p>}
             </div>
           </fieldset>
 
           <Field id="name" label="Name shown with your gift" error={errors.name}>
-            <input id="name" className="field" autoComplete="name" value={name} onChange={(e) => setForm({ ...form, name: e.target.value })} disabled={form.anonymous} aria-invalid={!!errors.name} />
+            <input id="name" className="field" autoComplete="name" value={name} onChange={(e) => edit({ name: e.target.value })} disabled={form.anonymous} aria-invalid={!!errors.name} />
           </Field>
           <label className="flex items-center gap-3">
-            <input type="checkbox" className="h-5 w-5 accent-[var(--brand)]" checked={form.anonymous} onChange={(e) => setForm({ ...form, anonymous: e.target.checked })} />
+            <input type="checkbox" className="h-5 w-5 accent-[var(--brand)]" checked={form.anonymous} onChange={(e) => edit({ anonymous: e.target.checked })} />
             Give anonymously
           </label>
           <Field id="message" label="A note for the organiser (optional)" error={errors.message}>
-            <textarea id="message" className="field min-h-20" maxLength={280} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} />
+            <textarea id="message" className="field min-h-20" maxLength={280} value={form.message} onChange={(e) => edit({ message: e.target.value })} />
           </Field>
 
           <fieldset>
@@ -111,20 +175,20 @@ export function DonateView({ id }: { id: string }) {
             <div className="divide-y divide-line border-y border-line">
               {METHODS.map((m) => (
                 <label key={m.id} className="flex cursor-pointer items-center gap-3 py-3">
-                  <input type="radio" name="method" className="h-5 w-5 accent-[var(--brand)]" checked={form.method === m.id} onChange={() => setForm({ ...form, method: m.id })} />
-                  <span><span className="block font-medium">{m.label}</span><span className="block text-sm text-ink-3">{m.help}</span></span>
+                  <input type="radio" name="method" className="h-5 w-5 accent-[var(--brand)]" checked={form.method === m.id} onChange={() => edit({ method: m.id })} />
+                  <span><span className="block font-medium">{METHOD_LABELS[m.id]}</span><span className="block text-sm text-ink-3">{m.help}</span></span>
                 </label>
               ))}
             </div>
           </fieldset>
 
-          <button type="submit" className="btn btn-primary w-full">Continue to demo checkout</button>
+          <button ref={proceed} type="submit" className="btn btn-primary w-full">Continue to demo checkout</button>
         </form>
       ) : (
-        <div className="mt-8 rounded-[var(--radius)] bg-raise p-5 shadow-[0_1px_0_var(--line),0_18px_40px_-26px_rgba(23,34,43,0.35)]">
+        <div ref={panel} tabIndex={-1} role="group" aria-label="Demo checkout" className="mt-8 rounded-[var(--radius)] bg-raise p-5 shadow-[0_1px_0_var(--line),0_18px_40px_-26px_rgba(23,34,43,0.35)]">
           <p className="flex items-center gap-2 text-sm font-semibold text-gold"><Lock size={15} aria-hidden /> Demo checkout. Nothing is charged.</p>
           <p className="mt-3 text-ink-2">Gift to {campaign.title}</p>
-          <p className="font-serif text-4xl font-semibold">{formatMoney(form.amount, cur)}</p>
+          <p className="font-serif text-[min(2.25rem,12vw)] font-semibold leading-[1.11]">{formatMoney(form.amount, cur)}</p>
 
           <div className="mt-5 space-y-3">
             {form.method === 'card' && (
@@ -156,7 +220,7 @@ export function DonateView({ id }: { id: string }) {
           <button type="button" className="btn btn-primary mt-6 w-full" onClick={pay} disabled={paying}>
             {paying ? <><Loader2 size={17} className="animate-spin" aria-hidden /> Processing…</> : `Pay ${formatMoney(form.amount, cur)}`}
           </button>
-          <button type="button" className="btn btn-text mt-2 w-full" onClick={() => setStep('details')} disabled={paying}>Change details</button>
+          <button type="button" className="btn btn-text mt-2 w-full" onClick={() => window.history.back()} disabled={paying}>Change details</button>
         </div>
       )}
     </div>

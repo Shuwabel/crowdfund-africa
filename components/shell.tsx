@@ -61,7 +61,7 @@ export function SiteHeader() {
       <div className="bg-paper-2 px-4 py-1.5 text-center text-[0.8rem] text-ink-2">
         Portfolio demo. Sample campaigns are fictional and no money moves.
       </div>
-      <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
+      <div className="mx-auto flex min-h-16 w-full max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 sm:px-6">
         <Link href="/" aria-label="FundAfrica home">
           <Wordmark />
         </Link>
@@ -120,7 +120,7 @@ export function BottomNav() {
               <Link
                 href={href}
                 aria-current={active ? 'page' : undefined}
-                className={cn('relative flex min-h-14 flex-col items-center justify-center gap-0.5 text-[0.72rem] font-medium', active ? 'text-brand' : 'text-ink-3')}
+                className={cn('relative flex min-h-14 flex-col items-center justify-center gap-0.5 text-[min(0.72rem,3.7vw)] font-medium', active ? 'text-brand' : 'text-ink-3')}
               >
                 <Icon size={21} aria-hidden strokeWidth={active ? 2.4 : 1.8} />
                 {label}
@@ -137,8 +137,10 @@ export function BottomNav() {
 }
 
 export function SiteFooter() {
+  // campaign pages carry a fixed Give bar, which the footer has to clear
+  const givebar = usePathname().startsWith('/campaign/')
   return (
-    <footer className="border-t border-line bg-paper-2 px-4 py-8 pb-28 text-sm text-ink-2 md:pb-8">
+    <footer className={cn('border-t border-line bg-paper-2 px-4 py-8 pb-28 text-sm text-ink-2 md:pb-8', givebar && 'pb-36 md:pb-24 lg:pb-8')}>
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 sm:px-6 md:flex-row md:items-center md:justify-between">
         <p className="max-w-xl">
           FundAfrica is a portfolio project. Campaigns, people and totals are made up, and checkout is a simulation. Your actions are saved only in this browser.

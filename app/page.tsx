@@ -4,18 +4,19 @@ import Link from 'next/link'
 import { ArrowRight } from 'lucide-react'
 import { useStore } from '@/lib/store'
 import { BudgetLedger } from '@/components/ledger'
-import { CampaignRow, Meter, useCampaignStats } from '@/components/ui'
+import { CampaignRow, Meter, useCampaignStats, useIsClosed } from '@/components/ui'
 import { formatMoney, goalOf, percentFunded } from '@/lib/logic'
 
 export default function HomePage() {
   const campaigns = useStore((s) => s.campaigns)
   const featured = campaigns.find((c) => c.id === 'ugwuoba-clinic-solar') ?? campaigns[0]
-  const latest = campaigns.filter((c) => c.id !== featured.id).slice(0, 4)
+  const closed = useIsClosed()
+  const latest = campaigns.filter((c) => c.id !== featured.id && !closed(c)).slice(0, 4)
   return (
     <div className="space-y-20">
-      <section className="grid gap-10 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">
+      <section className="grid gap-10 *:min-w-0 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">
         <div className="rise">
-          <h1 className="text-[2.6rem] leading-[1.05] sm:text-6xl">Give to a project. Then follow the receipts.</h1>
+          <h1 className="text-[min(2.6rem,13vw)] leading-[1.05] sm:text-6xl">Give to a project. Then follow the receipts.</h1>
           <p className="mt-5 max-w-lg text-lg text-ink-2">
             Every campaign here publishes its budget line by line. As gifts arrive they fill those lines in order, and each milestone unlocks only when its money is in.
           </p>

@@ -5,7 +5,7 @@ import { Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { Check } from 'lucide-react'
 import { useStore } from '@/lib/store'
-import { formatDate, formatMoney } from '@/lib/logic'
+import { METHOD_LABELS, formatDate, formatMoney } from '@/lib/logic'
 import { Empty } from '@/components/ui'
 
 export default function SuccessPage() {
@@ -23,7 +23,7 @@ function Receipt() {
   const hydrated = useStore((s) => s.hydrated)
 
   if (!donation || !campaign) {
-    return hydrated ? <Empty title="No receipt found" body="This receipt is saved in the browser where the gift was made." href="/explore" cta="Browse campaigns" /> : <p className="py-16 text-center text-ink-3">Loading receipt…</p>
+    return hydrated ? <Empty page title="No receipt found" body="This receipt is saved in the browser where the gift was made." href="/explore" cta="Browse campaigns" /> : <p className="py-16 text-center text-ink-3">Loading receipt…</p>
   }
   return (
     <div className="mx-auto max-w-lg">
@@ -36,7 +36,7 @@ function Receipt() {
           ['Campaign', campaign.title],
           ['Amount', formatMoney(donation.amount, donation.currency)],
           ['Date', formatDate(donation.createdAt)],
-          ['Method', donation.method.replace('_', ' ')],
+          ['Method', METHOD_LABELS[donation.method]],
           ['Reference', donation.reference],
         ].map(([k, v]) => (
           <div key={k} className="grid grid-cols-[7rem_1fr] gap-3 py-3">

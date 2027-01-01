@@ -1,7 +1,10 @@
 import { budgetTotal, makeReference, minDonation } from './logic'
 import type { Campaign, Comment, Donation, Notification, PaymentMethod, User } from './types'
 
-/** All sample dates hang off this fixed day so server and client render the same markup. */
+/**
+ * All sample dates hang off this fixed day so server and client render the same markup.
+ * In the browser they are then moved up to the present by redateSamples.
+ */
 export const SEED_NOW = Date.UTC(2026, 10, 1)
 const day = (offset: number) => new Date(SEED_NOW + offset * 86_400_000).toISOString()
 
@@ -409,3 +412,49 @@ export const SEED_NOTIFICATIONS: Notification[] = [
   { id: 'n2', userId: 'u-amara', text: 'Joseph Kamau commented on your campaign.', href: '/campaign/ugwuoba-clinic-solar', createdAt: day(-30), read: true },
   { id: 'n3', userId: 'u-guest', text: 'Welcome to the demo. Try giving a gift or starting a campaign.', href: '/explore', createdAt: day(-1), read: false },
 ]
+
+const WEEK = 7 * 86_400_000
+
+type Dated = { id: string; createdAt: string }
+
+interface Records {
+  campaigns: Campaign[]
+  donations: Donation[]
+  comments: Comment[]
+  notifications: Notification[]
+}
+
+/**
+ * Moves the sample records up to the present, a week at a time, so the sample campaigns stay open.
+ * Dates are worked out from the samples above, so running it again changes nothing, and
+ * anything made in this browser keeps its own dates.
+ */
+export function redateSamples(records: Records, now: number): Records {
+  const offset = Math.floor((now - SEED_NOW) / WEEK) * WEEK
+  const shift = (iso: string) => new Date(Date.parse(iso) + offset).toISOString()
+  function redate<T extends Dated>(list: T[], samples: Dated[]) {
+    const from = new Map(samples.map((s) => [s.id, s.createdAt]))
+    return list.map((x) => {
+      const original = from.get(x.id)
+      return original ? { ...x, createdAt: shift(original) } : x
+    })
+  }
+  return {
+    campaigns: records.campaigns.map((c) => {
+      const sample = c.seed ? SEED_CAMPAIGNS.find((s) => s.id === c.id) : undefined
+      if (!sample) return c
+      return {
+        ...c,
+        createdAt: shift(sample.createdAt),
+        deadline: shift(sample.deadline),
+        updates: c.updates.map((u) => {
+          const original = sample.updates.find((s) => s.id === u.id)
+          return original ? { ...u, date: shift(original.date) } : u
+        }),
+      }
+    }),
+    donations: redate(records.donations, SEED_DONATIONS),
+    comments: redate(records.comments, SEED_COMMENTS),
+    notifications: redate(records.notifications, SEED_NOTIFICATIONS),
+  }
+}

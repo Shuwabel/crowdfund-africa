@@ -8,6 +8,7 @@ const serif = Source_Serif_4({ subsets: ['latin'], variable: '--font-serif', dis
 const sans = Public_Sans({ subsets: ['latin'], variable: '--font-sans', display: 'swap' })
 
 export const metadata: Metadata = {
+  metadataBase: new URL('https://crowdfund-africa-gilt.vercel.app'),
   title: { default: 'FundAfrica: see where every gift goes', template: '%s | FundAfrica' },
   description:
     'A portfolio demo of a crowdfunding site for community projects across Africa. Every campaign publishes a line-by-line budget. No real money moves.',

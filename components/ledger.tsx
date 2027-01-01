@@ -44,14 +44,14 @@ export function BudgetLedger({ campaign, raised }: { campaign: Campaign; raised:
   )
 }
 
-export function MilestoneList({ campaign, raised }: { campaign: Campaign; raised: number }) {
+export function MilestoneList({ campaign, raised, closed = false }: { campaign: Campaign; raised: number; closed?: boolean }) {
   const sorted = [...campaign.milestones].sort((a, b) => a.at - b.at)
   const nextIdx = sorted.findIndex((m) => !milestoneReached(m, raised))
   return (
     <ol className="relative ml-2 border-l border-line">
       {sorted.map((m, i) => {
         const reached = milestoneReached(m, raised)
-        const current = i === nextIdx
+        const current = !closed && i === nextIdx
         return (
           <li key={m.id} className="relative pb-6 pl-6 last:pb-0">
             <span
@@ -67,7 +67,7 @@ export function MilestoneList({ campaign, raised }: { campaign: Campaign; raised
             </div>
             <p className="mt-0.5 text-[0.95rem] text-ink-2">{m.note}</p>
             <p className={cn('mt-1 text-sm font-medium', reached ? 'text-brand' : current ? 'text-gold' : 'text-ink-3')}>
-              {reached ? 'Reached' : current ? `Next: ${formatMoney(m.at - raised, campaign.currency)} to go` : 'Locked'}
+              {reached ? 'Reached' : current ? `Next: ${formatMoney(m.at - raised, campaign.currency)} to go` : closed ? 'Not reached' : 'Locked'}
             </p>
           </li>
         )

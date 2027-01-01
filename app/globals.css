@@ -13,7 +13,7 @@
   --brand: #11596a;
   --brand-strong: #0b4250;
   --on-brand: #f6f3ec;
-  --gold: #a96b0f;
+  --gold: #8f5a0a;
   --gold-soft: #ead7b4;
   --danger: #a13a2a;
   --radius: 6px;
@@ -77,6 +77,7 @@ h1, h2, h3 {
   letter-spacing: -0.015em;
   line-height: 1.15;
   text-wrap: balance;
+  overflow-wrap: break-word;
 }
 
 p { text-wrap: pretty; }
@@ -157,6 +158,11 @@ a { text-underline-offset: 3px; }
   }
 
   .rule { border-top: 1px solid var(--line); }
+}
+
+/* rem in a media query follows the reader's default type size: very large type on a narrow phone */
+@media (max-width: 14rem) {
+  .ledger-row { flex-wrap: wrap; }
 }
 
 @keyframes rise {

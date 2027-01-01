@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { allocate, budgetTotal, goalOf, minDonation, nextMilestone, percentFunded, raisedOf, searchCampaigns, validateDonation, validateDraft } from '@/lib/logic'
-import { SEED_CAMPAIGNS, SEED_DONATIONS } from '@/lib/seed'
+import { allocate, budgetLineError, budgetTotal, formatCompact, goalOf, isOpen, minDonation, nextMilestone, parseAmount, percentFunded, raisedOf, searchCampaigns, validateDonation, validateDraft } from '@/lib/logic'
+import { SEED_CAMPAIGNS, SEED_COMMENTS, SEED_DONATIONS, SEED_NOTIFICATIONS, SEED_NOW, redateSamples } from '@/lib/seed'
 
 const budget = [
   { id: 'a', label: 'A', amount: 100 },
@@ -40,6 +40,71 @@ describe('budget and funding maths', () => {
   })
 })
 
+describe('typed amounts', () => {
+  it('reads whole amounts, grouped or not', () => {
+    for (const [typed, value] of [['2500', 2500], ['2,500', 2500], ['₦1,450,000', 1450000], ['KSh 2 500', 2500], ['2500.00', 2500], ['', 0]] as const) {
+      expect(parseAmount(typed)).toBe(value)
+    }
+  })
+  it('refuses anything finer or unclear instead of running the digits together', () => {
+    for (const typed of ['2500.75', '2,500.75', '2500,75', '1500.5', '-500', 'abc', '2500 75']) expect(parseAmount(typed)).toBeNaN()
+  })
+})
+
+describe('closing and formats', () => {
+  it('stays open through the closing date and shuts after it', () => {
+    const c = { deadline: '2027-01-05T00:00:00.000Z' }
+    expect(isOpen(c, Date.parse('2027-01-05T23:00:00Z'))).toBe(true)
+    expect(isOpen(c, Date.parse('2027-01-06T00:00:00Z'))).toBe(false)
+  })
+  it('spaces the short form like the full one', () => {
+    expect(formatCompact(380_000, 'KES')).toMatch(/^KES\s380K$/)
+    expect(formatCompact(4_800_000, 'NGN')).toBe('₦4.8M')
+  })
+  it('points at half-filled budget lines', () => {
+    expect(budgetLineError({ label: 'Paint', amount: 0 })).toBeDefined()
+    expect(budgetLineError({ label: '', amount: 500 })).toBeDefined()
+    expect(budgetLineError({ label: 'Paint', amount: NaN })).toBeDefined()
+    expect(budgetLineError({ label: '', amount: 0 })).toBeUndefined()
+    expect(budgetLineError({ label: 'Paint', amount: 500 })).toBeUndefined()
+  })
+})
+
+describe('sample dates', () => {
+  const records = () => ({
+    campaigns: SEED_CAMPAIGNS.map((c) => ({ ...c, seed: true })),
+    donations: SEED_DONATIONS,
+    comments: SEED_COMMENTS,
+    notifications: SEED_NOTIFICATIONS,
+  })
+  const day = 86_400_000
+
+  it('keeps every sample campaign open on any later day', () => {
+    for (let d = 0; d < 400; d++) {
+      const now = SEED_NOW + d * day + day - 1
+      const moved = redateSamples(records(), now)
+      expect(moved.campaigns.every((c) => isOpen(c, now))).toBe(true)
+      expect(moved.donations.every((x) => Date.parse(x.createdAt) <= now)).toBe(true)
+    }
+  })
+
+  it('moves old saved samples once and leaves what the visitor made', () => {
+    const now = Date.UTC(2027, 0, 1, 12)
+    const own = { ...SEED_CAMPAIGNS[0], id: 'mine', createdAt: '2026-12-01T00:00:00.000Z', deadline: '2026-12-10T00:00:00.000Z' }
+    const gift = { ...SEED_DONATIONS[0], id: 'd-abc123', createdAt: '2026-12-19T09:00:00.000Z' }
+    const saved = records()
+    saved.campaigns.push(own as (typeof saved.campaigns)[number])
+    saved.donations = [gift, ...saved.donations]
+    const once = redateSamples(saved, now)
+    expect(redateSamples(once, now)).toEqual(once)
+    expect(once.campaigns.at(-1)).toEqual(own)
+    expect(once.donations[0]).toEqual(gift)
+    expect(isOpen(once.campaigns.at(-1)!, now)).toBe(false)
+    expect(Date.parse(once.campaigns[0].deadline)).toBeGreaterThan(now)
+    expect(once.donations).toHaveLength(saved.donations.length)
+  })
+})
+
 describe('donation validation', () => {
   const ok = { amount: 5000, name: 'Ada Obi', anonymous: false, message: '', method: 'card' as const }
   it('accepts a valid gift', () => {
@@ -48,6 +113,9 @@ describe('donation validation', () => {
   it('rejects gifts under the currency minimum', () => {
     expect(validateDonation({ ...ok, amount: minDonation('NGN') - 1 }, 'NGN').amount).toBeDefined()
     expect(validateDonation({ ...ok, amount: NaN }, 'NGN').amount).toBeDefined()
+  })
+  it('rejects a gift that is not a whole amount', () => {
+    expect(validateDonation({ ...ok, amount: 2500.75 }, 'NGN').amount).toMatch(/whole/)
   })
   it('requires a name unless anonymous', () => {
     expect(validateDonation({ ...ok, name: '' }, 'NGN').name).toBeDefined()
@@ -139,6 +207,23 @@ describe('store', () => {
     const r = s.getState().donate('kitui-borehole-repair', { amount: 1, name: 'X Y', anonymous: false, message: '', method: 'card' })
     expect(r.ok).toBe(false)
     expect(s.getState().donations.length).toBe(n)
+  })
+
+  it('refuses a gift to a closed campaign', async () => {
+    const s = await fresh()
+    s.setState({ campaigns: s.getState().campaigns.map((c) => ({ ...c, deadline: '2020-01-01T00:00:00.000Z' })) })
+    const n = s.getState().donations.length
+    const r = s.getState().donate('kitui-borehole-repair', { amount: 1000, name: 'Test Donor', anonymous: false, message: '', method: 'card' })
+    expect(r).toEqual({ ok: false, error: 'This campaign has closed and no longer takes gifts.' })
+    expect(s.getState().donations.length).toBe(n)
+  })
+
+  it('updates old saved sample dates when the saved data is loaded', async () => {
+    const s = await fresh()
+    s.setState({ campaigns: s.getState().campaigns.map((c) => ({ ...c, deadline: '2026-11-13T00:00:00.000Z' })) })
+    await s.persist.rehydrate()
+    expect(s.getState().hydrated).toBe(true)
+    expect(s.getState().campaigns.every((c) => isOpen(c, Date.now()))).toBe(true)
   })
 
   it('needs a signed-in user to create a campaign or comment, then works', async () => {

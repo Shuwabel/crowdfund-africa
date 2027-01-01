@@ -38,9 +38,9 @@ export function formatMoney(amount: number, currency: string) {
 
 /** Compact form for tight spaces, e.g. ₦1.2M */
 export function formatCompact(amount: number, currency: string) {
-  const sym = formatMoney(0, currency).replace(/[\d.,\s]/g, '')
   const n = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(amount)
-  return `${sym}${n}`
+  // take the sign and its spacing from the full format, so both read alike
+  return formatMoney(0, currency).replace('0', n)
 }
 
 export function formatDate(iso: string) {
@@ -96,8 +96,32 @@ export function allocate(budget: BudgetLine[], raised: number) {
   })
 }
 
+/** A campaign takes gifts up to the end of its closing date. */
 export function isOpen(c: Pick<Campaign, 'deadline'>, now: number) {
-  return new Date(c.deadline).getTime() >= now
+  return now < new Date(c.deadline).getTime() + 86_400_000
+}
+
+export const WHOLE_AMOUNT = 'Enter a whole amount, without decimals.'
+
+/**
+ * Reads a typed or pasted amount. Money is shown in whole units, so anything finer
+ * is refused (NaN) rather than rounded or run together. Nothing typed is 0.
+ */
+export function parseAmount(text: string) {
+  if (!text.trim()) return 0
+  const t = text.trim().replace(/^[₦₵$A-Za-z]+\.?\s*/, '')
+  return /^(\d+|\d{1,3}([,\s]\d{3})+)(\.0*)?$/.test(t) ? Number(t.replace(/[,\s]/g, '')) : NaN
+}
+
+/** True once a fraction has been typed, so it can be pointed out straight away. */
+export function hasFraction(text: string) {
+  return /\.\d*[1-9]/.test(text)
+}
+
+export const METHOD_LABELS: Record<PaymentMethod, string> = {
+  card: 'Card',
+  mobile_money: 'Mobile money',
+  bank_transfer: 'Bank transfer',
 }
 
 /** Demo minimums scaled so each currency has a roughly equal small gift. */
@@ -126,7 +150,9 @@ export interface DonationInput {
 export function validateDonation(input: DonationInput, currency: string) {
   const errors: Partial<Record<keyof DonationInput, string>> = {}
   const min = minDonation(currency)
-  if (!Number.isFinite(input.amount) || input.amount < min) {
+  if (!Number.isInteger(input.amount)) {
+    errors.amount = WHOLE_AMOUNT
+  } else if (input.amount < min) {
     errors.amount = `The smallest gift is ${formatMoney(min, currency)}.`
   } else if (input.amount > maxDonation(currency)) {
     errors.amount = 'That is above the demo limit.'
@@ -154,12 +180,23 @@ export interface CampaignDraft {
   budget: { label: string; amount: number }[]
 }
 
+/** A half-filled budget line is pointed out, never dropped. */
+export function budgetLineError(l: { label: string; amount: number }) {
+  if (Number.isNaN(l.amount)) return WHOLE_AMOUNT
+  if (l.label.trim() && !(l.amount > 0)) return 'Add an amount, or clear the name.'
+  if (!l.label.trim() && l.amount > 0) return 'Name this line, or clear the amount.'
+}
+
 export function validateDraft(d: CampaignDraft, now: number) {
   const errors: Record<string, string> = {}
   if (d.title.trim().length < 8) errors.title = 'Give the campaign a title of at least 8 characters.'
   if (d.summary.trim().length < 20) errors.summary = 'Summarise the project in at least 20 characters.'
   if (d.story.trim().length < 80) errors.story = 'Tell the story in at least 80 characters.'
   if (d.place.trim().length < 2) errors.place = 'Add the town or region.'
+  d.budget.forEach((l, i) => {
+    const problem = budgetLineError(l)
+    if (problem) errors[`line${i}`] = problem
+  })
   const lines = d.budget.filter((l) => l.label.trim() && l.amount > 0)
   if (lines.length < 2) errors.budget = 'List at least two budget lines, each with an amount.'
   const t = new Date(d.deadline).getTime()

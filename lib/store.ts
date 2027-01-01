@@ -2,8 +2,8 @@
 
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
-import { CURRENCIES, makeReference, validateDonation, type CampaignDraft, type DonationInput } from './logic'
-import { SEED_CAMPAIGNS, SEED_COMMENTS, SEED_DONATIONS, SEED_NOTIFICATIONS, SEED_USERS } from './seed'
+import { CURRENCIES, budgetLineError, isOpen, makeReference, validateDonation, type CampaignDraft, type DonationInput } from './logic'
+import { SEED_CAMPAIGNS, SEED_COMMENTS, SEED_DONATIONS, SEED_NOTIFICATIONS, SEED_USERS, redateSamples } from './seed'
 import type { Campaign, Comment, Donation, Notification, User } from './types'
 
 export interface State {
@@ -83,6 +83,7 @@ export const useStore = create<State>()(
       createCampaign: (draft) => {
         const userId = get().currentUserId
         if (!userId) return { ok: false, error: 'Sign in to start a campaign.' }
+        if (draft.budget.some((l) => budgetLineError(l))) return { ok: false, error: 'Finish or clear each budget line.' }
         const lines = draft.budget.filter((l) => l.label.trim() && l.amount > 0)
         if (lines.length < 2) return { ok: false, error: 'List at least two budget lines.' }
         const budget = lines.map((l, i) => ({ id: `b${i + 1}`, label: l.label.trim(), amount: Math.round(l.amount) }))
@@ -127,6 +128,7 @@ export const useStore = create<State>()(
       donate: (campaignId, input) => {
         const campaign = get().campaigns.find((c) => c.id === campaignId)
         if (!campaign) return { ok: false, error: 'Campaign not found.' }
+        if (!isOpen(campaign, Date.now())) return { ok: false, error: 'This campaign has closed and no longer takes gifts.' }
         const errors = validateDonation(input, campaign.currency)
         const first = Object.values(errors)[0]
         if (first) return { ok: false, error: first }
@@ -188,7 +190,7 @@ export const useStore = create<State>()(
         set((s) => ({ notifications: s.notifications.map((n) => (n.userId === userId ? { ...n, read: true } : n)) }))
       },
 
-      resetDemo: () => set({ ...initial() }),
+      resetDemo: () => set({ ...initial(), ...redateSamples(initial(), Date.now()) }),
     }),
     {
       name: 'fundafrica-demo-v1',
@@ -204,7 +206,7 @@ export const useStore = create<State>()(
         currentUserId: s.currentUserId,
       }),
       onRehydrateStorage: () => () => {
-        useStore.setState({ hydrated: true })
+        useStore.setState((s) => ({ ...redateSamples(s, Date.now()), hydrated: true }))
       },
     }
   )

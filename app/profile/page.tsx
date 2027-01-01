@@ -22,7 +22,7 @@ export default function ProfilePage() {
     return (
       <div className="mx-auto max-w-md py-8">
         <PageTitle title="Your profile" lede="Sign in to see your campaigns and gifts." />
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
           <Link href="/auth/login" className="btn btn-primary">Sign in</Link>
           <Link href="/auth/signup" className="btn btn-quiet">Create account</Link>
         </div>
